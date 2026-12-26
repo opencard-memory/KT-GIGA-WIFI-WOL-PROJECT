@@ -57,7 +57,8 @@ public class MainActivity extends Activity {
     private void toast(String msg){Toast.makeText(this,msg==null?"설정을 확인하세요.":msg,Toast.LENGTH_LONG).show();}
     private void updateStatus(){
         if(status==null)return;android.content.SharedPreferences p=Config.prefs(this);long time=p.getLong("statusTime",0);
-        status.setText("원격 서비스: "+(GatewayService.running?"실행 중":"중지")+"\n"+p.getString("status","아직 연결하지 않았습니다.")+(time==0?"":"\n"+DateFormat.getDateTimeInstance().format(new Date(time))));
+        String wifiLine=GatewayService.running?("Wi-Fi 자동 재연결: "+(WifiKeeper.isWifiConnected(this)?"연결됨":"끊김 · 15초마다 스캔/재연결 시도 중")+"\n"):"";
+        status.setText("원격 서비스: "+(GatewayService.running?"실행 중":"중지")+"\n"+wifiLine+p.getString("status","아직 연결하지 않았습니다.")+(time==0?"":"\n"+DateFormat.getDateTimeInstance().format(new Date(time))));
     }
     @Override protected void onResume(){super.onResume();handler.post(refresh);}
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}

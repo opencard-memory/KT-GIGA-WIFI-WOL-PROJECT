@@ -4,14 +4,19 @@ import android.app.*;
 import android.content.*;
 import android.os.*;
 import android.net.wifi.WifiManager;
+import android.util.Log;
 import org.json.JSONObject;
 
-public class GatewayService extends Service {
+public class GatewayService extends Service implements WifiKeeper.Listener {
+    private static final String TAG="WolGateway";
     private volatile boolean stopping;
     static volatile boolean running;
     private Thread worker;
+    private WifiKeeper wifiKeeper;
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi;
+    /** Used so the Wi-Fi watchdog can wake the poller out of its back-off sleep right away. */
+    private final Object pollWait=new Object();
     private static final String CHANNEL="wol_gateway";
     static void start(Context c) {
         Intent i=new Intent(c,GatewayService.class);
@@ -28,12 +33,36 @@ public class GatewayService extends Service {
         if(worker!=null)return START_STICKY;
         stopping=false; running=true;
         try {
-            cpu=((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"GalaxyWinWoL:cpu");cpu.acquire();
-            wifi=((WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,"GalaxyWinWoL:wifi");wifi.acquire();
+            acquireLocks();
             worker=new Thread(new Runnable(){public void run(){loop();}},"wol-poller");worker.start();
-        }catch(Exception e){Config.status(this,"서비스 시작 실패: "+e.getClass().getSimpleName());Config.prefs(this).edit().putBoolean("enabled",false).apply();stopSelf();}
+            if(wifiKeeper==null)wifiKeeper=new WifiKeeper(this,this);
+            wifiKeeper.start();
+        }catch(Exception e){releaseLocks();Config.status(this,"서비스 시작 실패: "+e.getClass().getSimpleName());Config.prefs(this).edit().putBoolean("enabled",false).apply();stopSelf();}
         return START_STICKY;
     }
+    /** CPU partial wake lock keeps the poller/watchdog running in sleep; WifiLock keeps Wi-Fi at full power. */
+    private void acquireLocks() {
+        PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);
+        if(cpu==null)cpu=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"GalaxyWinWoL:cpu");
+        if(!cpu.isHeld())cpu.acquire();
+        try {
+            WifiManager wm=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+            if(wm!=null) {
+                if(wifi==null)wifi=wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,"GalaxyWinWoL:wifi");
+                if(wifi!=null && !wifi.isHeld())wifi.acquire();
+            }
+        } catch(Exception e) {
+            // Wi-Fi may enter power save, but polling/CPU wake lock keep working.
+            Log.w(TAG,"WifiLock acquire failed: "+e.getClass().getSimpleName());
+        }
+    }
+    private void releaseLocks() {
+        try { if(wifi!=null && wifi.isHeld())wifi.release(); } catch(Exception ignored) {}
+        try { if(cpu!=null && cpu.isHeld())cpu.release(); } catch(Exception ignored) {}
+    }
+    /** Wi-Fi came back after an outage: poll the server now instead of waiting out the back-off. */
+    @Override public void onWifiReconnected(){ wakePoller(); }
+    private void wakePoller(){ synchronized(pollWait){ pollWait.notifyAll(); } }
     private void loop() {
         RemoteClient client=null;
         int delay=5;
@@ -66,7 +95,7 @@ public class GatewayService extends Service {
                 delay=5;
             }catch(InterruptedException e){break;}
             catch(Exception e){if(!stopping)Config.status(this,"연결/처리 오류: "+e.getClass().getSimpleName()+(e instanceof java.io.IOException && e.getMessage()!=null?" ("+safeMessage(e)+")":""));delay=Math.min(60,delay*2);}
-            try{Thread.sleep(delay*1000L);}catch(InterruptedException e){break;}
+            try{synchronized(pollWait){pollWait.wait(delay*1000L);}}catch(InterruptedException e){break;}
         }
     }
     private String safeMessage(Exception e) {
@@ -76,8 +105,12 @@ public class GatewayService extends Service {
         return "네트워크/TLS 설정 확인";
     }
     @Override public void onDestroy(){
-        stopping=true;running=false;if(worker!=null)worker.interrupt();
-        if(wifi!=null && wifi.isHeld())wifi.release();if(cpu!=null && cpu.isHeld())cpu.release();
+        stopping=true;running=false;
+        if(wifiKeeper!=null){wifiKeeper.stop();wifiKeeper=null;}
+        Thread t=worker; worker=null;
+        if(t!=null)t.interrupt();
+        wakePoller();
+        releaseLocks();
         stopForeground(true);Config.status(this,"서비스 중지");super.onDestroy();
     }
 }

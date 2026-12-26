@@ -74,7 +74,8 @@ gradle --no-daemon assembleDebug
 KT 공유기 관리자 주소가 `172.30.1.254`인 경우에도 실제 서브넷 마스크를 확인하세요. 예를 들어 192.168.0.0/24에서는 192.168.0.255입니다. 브로드캐스트 주소는 IP와 마스크로 계산합니다. `255.255.255.255`는 제한 브로드캐스트로 장비에 따라 차단될 수 있으므로 실제 서브넷 브로드캐스트를 우선 사용합니다.
 
 6. PC를 절전/종료한 뒤 앱의 **로컬 WoL 테스트**를 누릅니다. PC가 켜지는지 직접 확인하세요. 이 과정에 웹 서버는 필요하지 않습니다.
-7. 폰 Wi-Fi 고급 설정에서 절전 중 Wi-Fi 유지를 '항상'으로 설정합니다. 앱은 foreground service, CPU partial wake lock, Wi-Fi lock을 사용합니다. 구형 펌웨어가 이를 무시하거나 서비스가 강제 종료되는 경우가 있습니다.
+7. 폰 Wi-Fi 고급 설정에서 절전 중 Wi-Fi 유지를 '항상'으로 설정합니다. 앱은 foreground service, CPU partial wake lock, Wi-Fi lock(`WIFI_MODE_FULL_HIGH_PERF`)을 사용합니다. 구형 펌웨어가 이를 무시하거나 서비스가 강제 종료되는 경우가 있습니다.
+8. 앱이 원격 대기 중일 때는 **Wi-Fi 자동 재연결 워치독**(`WifiKeeper`)이 15초마다 Wi-Fi 연결 상태를 확인합니다. 끊겨 있으면 `startScan()`과 `reconnect()`로 재연결을 재촉하고, 3번째 시도마다(약 30초, 75초, …) 마지막에 연결했던 저장 SSID를 다시 활성화(`enableNetwork`)한 뒤 `reconnect()`합니다. 정전으로 공유기가 늦게 켜져도 안드로이드 4.2의 스캔 백오프(15초→1분→5분)를 기다리지 않고 바로 붙습니다. Wi-Fi가 다시 붙으면 서버 폴링도 백오프를 건너뛰고 즉시 재시도합니다. 로그는 상태 변화와 약 1분 간격으로만 남깁니다. Wi-Fi 라디오 자체가 꺼져 있으면 앱이 임의로 켜지 않고 건너뜁니다.
 
 ## 4. 원격 웹 제어 서버
 
@@ -131,7 +132,8 @@ app/src/main/java/kr/wol/galaxywin/
   Config.java          저장 및 입력 검증
   MagicPacket.java     102바이트 패킷 생성
   WolSender.java       Wi-Fi UDP 전송
-  GatewayService.java  원격 폴링, 잠금 및 백그라운드 실행
+  GatewayService.java  원격 폴링, 잠금(WifiLock/CPU) 및 백그라운드 실행
+  WifiKeeper.java      Wi-Fi 자동 재연결 워치독 (15초 간격 스캔/재연결)
   RemoteClient.java    인증 HTTPS 요청
   Tls12Factory.java    TLS 1.2 지원
   BootReceiver.java    부팅 자동 시작
